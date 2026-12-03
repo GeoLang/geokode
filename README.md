@@ -59,18 +59,26 @@ Names fold accents (`Zurich` finds `Zürich`), hyphens and apostrophes, abbrevia
 
 ## Quick Start
 
+Download the [Monaco OSM extract](https://download.geofabrik.de/europe/monaco-latest.osm.pbf)
+as `monaco.osm.pbf` for a small example.
+
 ```bash
 cargo install --path crates/geokode-cli
-
-geokode build --pbf switzerland-latest.osm.pbf --out ch-index
-geokode build --pbf planet.osm.pbf --addresses ch-addresses.osm.pbf --addresses openaddresses-us.csv --out planet-index
-
-geokode serve --index ch-index --bind 0.0.0.0:3000
-
-geokode forward --index ch-index "Zurich"
-# a negative value needs `--lon=`, clap rejects `--lon -89.65`
-geokode reverse --index ch-index --lon=8.54 --lat 47.37
+geokode build --pbf monaco.osm.pbf --out monaco-index
+geokode forward --index monaco-index 'Monte Carlo'
+geokode serve --index monaco-index --bind 127.0.0.1:3000
 ```
+
+From another terminal, search for Monte Carlo and reverse-geocode a coordinate
+nearby:
+
+```bash
+curl -fsS 'http://127.0.0.1:3000/forward?q=Monte%20Carlo&limit=3'
+curl -fsS 'http://127.0.0.1:3000/reverse?lat=43.7397&lon=7.4264'
+```
+
+For a separate address extract, add `--addresses addresses.osm.pbf` or
+`--addresses openaddresses.csv` when building the index.
 
 `--bind` defaults to `0.0.0.0:3000`. The index directory holds `meta.json` with a format version, and `serve` refuses an index built by a geokode with another version. `build` writes `meta.json` last, so an interrupted build never loads. It needs scratch space in `<out>/build.tmp` for the sorted node ids and coordinates it looks way geometry up in.
 

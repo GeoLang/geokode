@@ -257,7 +257,7 @@
                 </div>
                 <div class="feature-card">
                     <h3>Request caps</h3>
-                    <p>Queries of 1 to 256 characters, <code>limit</code> up to 50, batches of up to 100 queries in 64 KiB. Anything else answers 400 with a JSON error.</p>
+                    <p>Queries have 1 to 256 characters. Forward, autocomplete, and reverse accept <code>limit</code> from 1 to 50. A batch accepts 1 to 100 queries in 64 KiB, with 1 to 5 results per query. Invalid requests answer 400 with a JSON error.</p>
                 </div>
                 <div class="feature-card">
                     <h3>Optional JWT Auth</h3>
@@ -310,12 +310,14 @@
 
         <section>
             <h2>Quick Start</h2>
+            <p>Save the <a href="https://download.geofabrik.de/europe/monaco-latest.osm.pbf">Monaco OSM extract</a> as <code>monaco.osm.pbf</code>, then build its search index and start the server.</p>
             <pre><code>cargo install --path crates/geokode-cli
-geokode build --pbf switzerland-latest.osm.pbf --out ch-index
-geokode serve --index ch-index --bind 0.0.0.0:3000
+geokode build --pbf monaco.osm.pbf --out monaco-index
+geokode serve --index monaco-index --bind 127.0.0.1:3000</code></pre>
 
-curl "http://localhost:3000/forward?q=Zurich"
-curl "http://localhost:3000/reverse?lat=47.37&amp;lon=8.54"</code></pre>
+            <p>In another terminal, run a forward search and a reverse lookup in the same extract.</p>
+            <pre><code>curl -fsS 'http://127.0.0.1:3000/forward?q=Monte%20Carlo&amp;limit=3'
+curl -fsS 'http://127.0.0.1:3000/reverse?lat=43.7397&amp;lon=7.4264'</code></pre>
         </section>
 
         <section>
