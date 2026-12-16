@@ -136,18 +136,17 @@ curl -fsS 'http://127.0.0.1:3000/reverse?lat=43.7397&amp;lon=7.4264'</code></pre
 
 <section><div class="container">
 <h2>Architecture</h2>
-<div class="architecture">
-<pre><code>┌────────────────┐     ┌────────────────┐     ┌────────────────┐
-│ geokode-ingest │────▶│  geokode-core  │────▶│ geokode-server │
-│  (PBF passes)  │     │ (index/search) │     │  (REST API)    │
-└────────────────┘     └────────────────┘     └────────────────┘
-                              │
-                              ▼
-                       ┌────────────────┐
-                       │  geokode-cli   │
-                       │ build, serve   │
-                       └────────────────┘</code></pre>
-</div>
+<pre class="text-diagram" tabindex="0" role="region" aria-label="Geokode architecture diagram"><code>+--------------------+     +--------------------+     +--------------------+
+|   geokode-ingest   +----&gt;+    geokode-core    +----&gt;+   geokode-server   |
+|     PBF passes     |     |   Index / search   |     |      REST API      |
++--------------------+     +----------+---------+     +--------------------+
+                                      |
+                                      |
+                                      v
+                           +----------+---------+
+                           |    geokode-cli     |
+                           |   Build / serve    |
+                           +--------------------+</code></pre>
 </div></section>
 </main>
 
