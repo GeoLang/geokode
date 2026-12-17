@@ -238,15 +238,11 @@ fn fold_diacritics(input: &str) -> String {
     out
 }
 
-// "123 North Main Street Apt 4" and "123 Main St" become the same key
-pub fn normalize_for_match(input: &str) -> String {
+// "123 Main Street Apt 4" and "123 Main St" become the same key
+pub fn normalize_name(input: &str) -> String {
     let mut s = fold_diacritics(&input.to_lowercase());
     s = s.replace('.', "");
     s = s.replace([',', '#', '-', '\'', '’', '/', '(', ')'], " ");
-    for &(full, abbr) in DIRECTIONALS {
-        s = replace_word(&s, full, " ");
-        s = replace_word(&s, abbr, " ");
-    }
     // "Ste" without a house number is a saint, not a suite
     if s.trim_start().starts_with(|c: char| c.is_ascii_digit()) {
         for designator in UNIT_DESIGNATORS {
@@ -259,9 +255,52 @@ pub fn normalize_for_match(input: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+pub fn normalize_street(input: &str) -> String {
+    drop_directionals(&normalize_name(input))
+}
+
+pub fn drop_directionals(key: &str) -> String {
+    let is_directional = |word: &str| {
+        DIRECTIONALS
+            .iter()
+            .any(|(full, abbr)| word == *full || word == *abbr)
+    };
+    key.split(' ')
+        .filter(|word| !is_directional(word))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn other_directional_spelling(key: &str) -> Option<String> {
+    let (first, rest) = key.split_once(' ')?;
+    let other = DIRECTIONALS.iter().find_map(|&(full, abbr)| {
+        if first == full {
+            Some(abbr)
+        } else if first == abbr {
+            Some(full)
+        } else {
+            None
+        }
+    })?;
+    Some(format!("{other} {rest}"))
+}
+
+pub fn postcode_key(postcode: &str) -> String {
+    postcode
+        .split_whitespace()
+        .map(|word| match word.split_once('-') {
+            Some((country, rest)) if country.chars().all(|c| c.is_ascii_alphabetic()) => rest,
+            _ => word,
+        })
+        .flat_map(str::chars)
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
 // "avenu" normalizes to itself while keys hold "ave"
 pub fn partial_suffix_keys(input: &str) -> Vec<String> {
-    let key = normalize_for_match(input);
+    let key = normalize_name(input);
     let (head, last) = key.rsplit_once(' ').unwrap_or(("", &key));
     STREET_SUFFIXES
         .iter()
@@ -370,19 +409,19 @@ mod tests {
     }
 
     #[test]
-    fn normalize_for_match_strips_commas() {
+    fn normalize_name_strips_commas() {
         assert_eq!(
-            normalize_for_match("123, Main St, Springfield, IL"),
-            normalize_for_match("123 Main St, Springfield, IL")
+            normalize_name("123, Main St, Springfield, IL"),
+            normalize_name("123 Main St, Springfield, IL")
         );
     }
 
     #[test]
     fn accents_and_hyphens_fold_away() {
-        assert_eq!(normalize_for_match("Zürich"), "zurich");
-        assert_eq!(normalize_for_match("Genève"), "geneve");
-        assert_eq!(normalize_for_match("Cap-d'Ail"), "cap d ail");
-        assert_eq!(normalize_for_match("Straße"), "strasse");
+        assert_eq!(normalize_name("Zürich"), "zurich");
+        assert_eq!(normalize_name("Genève"), "geneve");
+        assert_eq!(normalize_name("Cap-d'Ail"), "cap d ail");
+        assert_eq!(normalize_name("Straße"), "strasse");
     }
 
     #[test]
@@ -395,15 +434,42 @@ mod tests {
 
     #[test]
     fn a_saint_is_not_a_suite() {
-        assert_eq!(normalize_for_match("Ste-Croix"), "ste croix");
-        assert_eq!(normalize_for_match("12 Main St Ste 200"), "12 main st");
+        assert_eq!(normalize_name("Ste-Croix"), "ste croix");
+        assert_eq!(normalize_name("12 Main St Ste 200"), "12 main st");
     }
 
     #[test]
     fn abbreviations_and_units_match_the_long_form() {
         assert_eq!(
-            normalize_for_match("123 North Main Street Apt 4"),
-            normalize_for_match("123 Main St")
+            normalize_street("123 North Main Street Apt 4"),
+            normalize_street("123 Main St")
         );
+    }
+
+    #[test]
+    fn a_name_keeps_its_directional() {
+        assert_eq!(normalize_name("South Sudan"), "south sudan");
+        assert_eq!(normalize_name("NE"), "ne");
+    }
+
+    #[test]
+    fn a_leading_directional_has_two_spellings() {
+        assert_eq!(
+            other_directional_spelling("w palm beach").as_deref(),
+            Some("west palm beach")
+        );
+        assert_eq!(
+            other_directional_spelling("west palm beach").as_deref(),
+            Some("w palm beach")
+        );
+        assert_eq!(other_directional_spelling("ne"), None);
+        assert_eq!(other_directional_spelling("palm beach"), None);
+    }
+
+    #[test]
+    fn a_postcode_key_drops_the_country_and_the_spacing() {
+        assert_eq!(postcode_key("CH-8001"), "8001");
+        assert_eq!(postcode_key("SW1A 2AA"), "sw1a2aa");
+        assert_eq!(postcode_key("62701-1234"), "627011234");
     }
 }

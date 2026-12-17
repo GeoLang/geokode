@@ -351,6 +351,203 @@ fn forward_ranks_the_queried_directional_first() {
 }
 
 #[test]
+fn a_street_without_the_unasked_directional_comes_first() {
+    let index = build(
+        vec![
+            address("100 Queen Street West, Toronto, ON", 43.6534, -79.3841),
+            address("100 Queen Street, Toronto, ON", 43.6215, -79.5457),
+        ],
+        None,
+    );
+    let results = index.forward("100 Queen St", 10, None);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].address.street.as_deref(), Some("Queen Street"));
+}
+
+fn country(name: &str, english_name: &str, population: u64, lat: f64, lon: f64) -> Record {
+    let mut record = place(name, PlaceClass::Country, Some(population), lat, lon);
+    record.name_en = Some(english_name.to_string());
+    record.name_variants = vec![english_name.to_string()];
+    record.address.city = None;
+    record
+}
+
+#[test]
+fn a_directional_in_the_english_name_picks_the_country() {
+    let index = build(
+        vec![
+            poi("North Korea House", 51.5, -0.1),
+            street("South Korea Street", "London", 51.5, -0.2),
+            country(
+                "조선민주주의인민공화국",
+                "North Korea",
+                25_000_000,
+                39.0,
+                125.8,
+            ),
+            country("대한민국", "South Korea", 51_000_000, 37.6, 127.0),
+        ],
+        None,
+    );
+    for (query, name) in [
+        ("North Korea", "조선민주주의인민공화국"),
+        ("South Korea", "대한민국"),
+        ("S Korea", "대한민국"),
+    ] {
+        let results = index.forward(query, 1, None);
+        assert_eq!(results[0].name.as_deref(), Some(name), "{query}");
+        let results = index.autocomplete(query, 1, None);
+        assert_eq!(results[0].name.as_deref(), Some(name), "{query}");
+    }
+}
+
+#[test]
+fn a_query_without_a_directional_skips_the_country_that_has_one() {
+    let index = build(
+        vec![
+            country("South Sudan", "South Sudan", 11_000_000, 4.9, 31.6),
+            country("السودان", "Sudan", 48_000_000, 15.6, 32.5),
+        ],
+        None,
+    );
+    let sudan = index.forward("Sudan", 1, None);
+    assert_eq!(sudan[0].name.as_deref(), Some("السودان"));
+    let south_sudan = index.forward("South Sudan", 1, None);
+    assert_eq!(south_sudan[0].name.as_deref(), Some("South Sudan"));
+}
+
+#[test]
+fn a_typo_search_does_not_swap_north_for_south() {
+    let index = build(
+        vec![place(
+            "North Dakota",
+            PlaceClass::State,
+            Some(780_000),
+            47.5,
+            -100.5,
+        )],
+        None,
+    );
+    assert!(index.forward("South Dakota", 5, None).is_empty());
+    let typo = index.forward("Nroth Dakota", 5, None);
+    assert_eq!(typo[0].name.as_deref(), Some("North Dakota"));
+}
+
+fn town_in_state(name: &str, state: &str, lat: f64, lon: f64) -> Record {
+    let mut record = place(name, PlaceClass::Town, None, lat, lon);
+    record.address.state = Some(state.to_string());
+    record
+}
+
+#[test]
+fn a_directional_in_a_qualifier_keeps_the_other_state_out() {
+    let index = build(
+        vec![
+            town_in_state("Greenville", "South Carolina", 34.85, -82.4),
+            town_in_state("Greenville", "North Carolina", 35.6, -77.4),
+            town_in_state("Huntington", "Virginia", 38.8, -77.1),
+            town_in_state("Huntington", "West Virginia", 38.4, -82.4),
+        ],
+        None,
+    );
+    for (query, state) in [
+        ("Greenville, North Carolina", "North Carolina"),
+        ("Greenville, N Carolina", "North Carolina"),
+        ("Greenville North Carolina", "North Carolina"),
+        ("Greenville, South Carolina", "South Carolina"),
+        ("Huntington, Virginia", "Virginia"),
+        ("Huntington West Virginia", "West Virginia"),
+        ("Huntington W Virginia", "West Virginia"),
+    ] {
+        let results = index.forward(query, 10, None);
+        assert_eq!(results.len(), 1, "{query}: {results:?}");
+        assert_eq!(results[0].address.state.as_deref(), Some(state), "{query}");
+        assert_eq!(results[0].confidence, 1.0, "{query}");
+    }
+}
+
+#[test]
+fn a_state_code_that_is_also_a_directional_filters() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut writer = IndexWriter::create(directory.path()).unwrap();
+    let nebraska = writer.add_area(&["Nebraska".to_string(), "NE".to_string()], 4);
+    let illinois = writer.add_area(&["Illinois".to_string(), "IL".to_string()], 4);
+    for (state, area, lat, lon) in [
+        ("Illinois", illinois, 38.0, -88.4),
+        ("Nebraska", nebraska, 41.26, -95.94),
+    ] {
+        let record = town_in_state("Omaha", state, lat, lon);
+        writer
+            .add(PreparedRecord::new(record), vec![area], true)
+            .unwrap();
+    }
+    writer.finish().unwrap();
+    let geocoder = Geocoder::open(directory.path()).unwrap();
+    for query in ["Omaha, NE", "Omaha, NE 68102"] {
+        let results = geocoder.forward(query, 10, None);
+        assert_eq!(results.len(), 1, "{query}: {results:?}");
+        assert_eq!(results[0].address.state.as_deref(), Some("Nebraska"));
+    }
+}
+
+fn address_with_postcode(text: &str, postcode: &str, lat: f64, lon: f64) -> Record {
+    let mut record = address(text, lat, lon);
+    record.address.postcode = Some(postcode.to_string());
+    record
+}
+
+#[test]
+fn a_postcode_after_the_comma_is_compared_with_the_record() {
+    let index = build(
+        vec![
+            address_with_postcode("1 Bahnhofstrasse, Zürich, ZH", "8001", 47.37, 8.54),
+            address_with_postcode("1 Bahnhofstrasse, Zürich, ZH", "8050", 47.41, 8.54),
+            address_with_postcode("123 Main Street, Springfield, IL", "62701", 39.78, -89.65),
+            address_with_postcode("123 Main Street, Springfield, IL", "62704", 39.76, -89.69),
+            address_with_postcode("1 Damrak, Amsterdam, NH", "1012 LG", 52.37, 4.89),
+            address_with_postcode(
+                "10 Downing Street, London, England",
+                "SW1A 2AA",
+                51.5,
+                -0.13,
+            ),
+        ],
+        None,
+    );
+    for (query, postcode) in [
+        ("Bahnhofstrasse 1, 8001 Zürich", "8001"),
+        ("Bahnhofstrasse 1, CH-8050 Zürich", "8050"),
+        ("Bahnhofstrasse 1, 8001", "8001"),
+        ("123 Main St, Springfield, IL 62701", "62701"),
+        ("123 Main St, Springfield, IL 62704-1234", "62704"),
+        ("Damrak 1, 1012 LG Amsterdam", "1012 LG"),
+        ("Damrak 1, 1012LG, Amsterdam", "1012 LG"),
+        ("10 Downing Street, London SW1A 2AA", "SW1A 2AA"),
+    ] {
+        let results = index.forward(query, 10, None);
+        assert_eq!(results.len(), 1, "{query}: {results:?}");
+        assert_eq!(results[0].address.postcode.as_deref(), Some(postcode));
+        assert_eq!(results[0].confidence, 1.0, "{query}");
+    }
+    assert!(
+        index
+            .forward("Bahnhofstrasse 1, 3011 Bern", 10, None)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_postcode_the_record_does_not_have_lowers_the_confidence() {
+    let index = build(
+        vec![address("1 Bahnhofstrasse, Zürich, ZH", 47.37, 8.54)],
+        None,
+    );
+    let results = index.forward("Bahnhofstrasse 1, 8001 Zürich", 10, None);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].confidence, 0.6);
+}
+
+#[test]
 fn autocomplete_matches_a_prefix() {
     let index = build(
         vec![address("123 Main Street, Springfield, IL", 39.78, -89.65)],

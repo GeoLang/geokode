@@ -1,5 +1,5 @@
 use crate::address::{
-    Address, FeatureKind, OsmType, PlaceClass, directional_mask, normalize_for_match,
+    Address, FeatureKind, OsmType, PlaceClass, directional_mask, normalize_name, normalize_street,
 };
 use crate::details::{Details, LABEL_FIELDS, encode_labels};
 use crate::rank::{Importance, feature_code};
@@ -11,7 +11,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 pub const UNKNOWN_AREA_LEVEL: u8 = 0;
 
 pub(crate) const META_FILE: &str = "meta.json";
@@ -86,6 +86,7 @@ pub struct Record {
     pub population: Option<u64>,
     pub notable: bool,
     pub languages: u16,
+    pub found_by_house_number: bool,
 }
 
 impl Record {
@@ -108,25 +109,31 @@ impl Record {
             population: None,
             notable: false,
             languages: 0,
+            found_by_house_number: kind == FeatureKind::Address,
         }
     }
 
     fn keys(&self) -> Vec<String> {
-        let mut sources: Vec<String> = self
+        let normalize = if self.kind == FeatureKind::Street {
+            normalize_street
+        } else {
+            normalize_name
+        };
+        let mut keys: Vec<String> = self
             .name
             .iter()
             .chain(self.name_variants.iter())
-            .cloned()
+            .map(|name| normalize(name))
             .collect();
-        if self.kind == FeatureKind::Address
+        if self.found_by_house_number
             && let (Some(number), Some(street)) = (&self.address.house_number, &self.address.street)
         {
-            sources.push(format!("{number} {street}"));
-            sources.push(format!("{street} {number}"));
+            keys.push(normalize_street(&format!("{number} {street}")));
+            keys.push(normalize_street(&format!("{street} {number}")));
         }
-        let mut keys: Vec<String> = sources
-            .iter()
-            .map(|source| truncate_key(normalize_for_match(source)))
+        let mut keys: Vec<String> = keys
+            .into_iter()
+            .map(truncate_key)
             .filter(|key| !key.is_empty())
             .collect();
         keys.sort_unstable();
@@ -346,7 +353,7 @@ impl IndexWriter {
     pub fn add_area(&mut self, names: &[String], level: u8) -> u32 {
         let mut normalized: Vec<String> = names
             .iter()
-            .map(|name| normalize_for_match(name))
+            .map(|name| normalize_name(name))
             .filter(|name| !name.is_empty())
             .collect();
         normalized.sort_unstable();
@@ -357,7 +364,7 @@ impl IndexWriter {
     }
 
     pub fn area_named(&mut self, name: &str) -> u32 {
-        let key = normalize_for_match(name);
+        let key = normalize_name(name);
         if let Some(id) = self.areas_by_name.get(&key) {
             return *id;
         }

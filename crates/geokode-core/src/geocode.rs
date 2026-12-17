@@ -1,5 +1,6 @@
 use crate::address::{
-    GeoResult, MatchType, directional_mask, normalize_for_match, partial_suffix_keys,
+    FeatureKind, GeoResult, MatchType, directional_mask, drop_directionals, normalize_name,
+    other_directional_spelling, partial_suffix_keys, postcode_key,
 };
 use crate::details::{Details, display_name};
 use crate::index::{
@@ -28,6 +29,8 @@ const FUZZY_ONE_EDIT_MAX_CHARS: usize = 5;
 const FUZZY_MIN_SCORE: f64 = 0.6;
 const IGNORED_QUALIFIER_CONFIDENCE: f64 = 0.6;
 const TRAILING_QUALIFIER_MAX_WORDS: usize = 3;
+const DUTCH_POSTCODE_DIGITS: usize = 4;
+const DUTCH_POSTCODE_LETTERS: usize = 2;
 const REVERSE_ADDRESS_MAX_KM: f64 = f64::INFINITY;
 const REVERSE_SETTLEMENT_MAX_KM: f64 = 25.0;
 const REVERSE_CONFIDENCE_PER_KM: f64 = 0.09;
@@ -77,11 +80,17 @@ pub struct Geocoder {
 }
 
 struct Qualifier {
-    areas: Vec<u32>,
+    readings: Vec<QualifierReading>,
+}
+
+struct QualifierReading {
+    // None when the qualifier is only a postcode
+    areas: Option<Vec<u32>>,
+    postcode: Option<String>,
 }
 
 struct QualifierFit {
-    // no area of the record could confirm or contradict a qualifier
+    // nothing in the record could confirm or contradict a qualifier
     ignored: bool,
     matched_level: u32,
 }
@@ -100,6 +109,8 @@ struct Candidate {
     id: u32,
     match_type: MatchType,
     fuzzy_score: f64,
+    // false when the query lost its directionals to match a street key
+    directionals_in_key: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,7 +233,7 @@ impl Geocoder {
         let head = parts.next().unwrap_or_default();
         let qualifiers: Vec<Qualifier> = parts.map(|part| self.qualifier(part)).collect();
         let mut query = Query {
-            key: normalize_for_match(head),
+            key: normalize_name(head),
             qualifiers,
             directionals: directional_mask(head),
             numbered: head.starts_with(|c: char| c.is_ascii_digit()),
@@ -232,7 +243,7 @@ impl Geocoder {
         if query.key.is_empty() {
             return Vec::new();
         }
-        let mut candidates = self.name_candidates(&query.key, &partial_suffix_keys(head));
+        let mut candidates = self.key_candidates(&query.key);
         let exact = candidates.iter().any(|c| c.match_type == MatchType::Exact);
         // "mount kilimanjaro" also finds the massif tagged plain "Kilimanjaro"
         if !exact
@@ -241,13 +252,16 @@ impl Geocoder {
         {
             query.feature_word = Some(word);
             candidates.extend(
-                self.name_candidates(rest, &[])
+                self.key_candidates(rest)
                     .into_iter()
                     .filter(|c| fits_feature_word(word, self.row(c.id).feature)),
             );
         }
         if fallbacks == Fallbacks::Forward && !exact {
-            candidates.extend(self.fuzzy_candidates(&query.key));
+            candidates.extend(self.fuzzy_candidates(&query.key, true));
+            if let Some(street_key) = street_key(&query.key) {
+                candidates.extend(self.fuzzy_candidates(&street_key, false));
+            }
         }
         let results = self.rank(&query, candidates, limit);
         if !results.is_empty() || fallbacks == Fallbacks::Autocomplete {
@@ -262,10 +276,45 @@ impl Geocoder {
     }
 
     fn qualifier(&self, text: &str) -> Qualifier {
-        let key = normalize_for_match(text);
-        Qualifier {
-            areas: self.areas_by_name.get(&key).cloned().unwrap_or_default(),
+        let (postcode, area): (Vec<&str>, Vec<&str>) = text
+            .split_whitespace()
+            .partition(|word| word.contains(|c: char| c.is_ascii_digit()));
+        let areas = self.areas_named(&normalize_name(text));
+        let mut readings = Vec::new();
+        if postcode.is_empty() || !areas.is_empty() {
+            readings.push(QualifierReading {
+                areas: Some(areas),
+                postcode: None,
+            });
         }
+        let mut read_postcode = |postcode: &[&str], area: &[&str]| {
+            readings.push(QualifierReading {
+                areas: (!area.is_empty())
+                    .then(|| self.areas_named(&normalize_name(&area.join(" ")))),
+                postcode: Some(postcode_key(&postcode.join(" "))),
+            });
+        };
+        if !postcode.is_empty() {
+            read_postcode(&postcode, &area);
+        }
+        // dutch postcodes end in two letters: "1012 AB Amsterdam"
+        if let ([digits], [letters, city @ ..]) = (postcode.as_slice(), area.as_slice())
+            && text.starts_with(*digits)
+            && digits.len() == DUTCH_POSTCODE_DIGITS
+            && letters.len() == DUTCH_POSTCODE_LETTERS
+        {
+            read_postcode(&[*digits, *letters], city);
+        }
+        Qualifier { readings }
+    }
+
+    fn areas_named(&self, key: &str) -> Vec<u32> {
+        std::iter::once(key.to_string())
+            .chain(other_directional_spelling(key))
+            .filter_map(|name| self.areas_by_name.get(&name))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     // retries "springfield illinois" as "springfield, illinois"
@@ -275,22 +324,29 @@ impl Geocoder {
         limit: usize,
     ) -> Option<Vec<GeoResult>> {
         let words: Vec<&str> = query.key.split(' ').collect();
-        for tail_words in 1..=TRAILING_QUALIFIER_MAX_WORDS.min(words.len().saturating_sub(1)) {
+        let most_tail_words = TRAILING_QUALIFIER_MAX_WORDS.min(words.len().saturating_sub(1));
+        // "huntington west virginia" also ends in the area "virginia"
+        for tail_words in (1..=most_tail_words).rev() {
             let (head, tail) = words.split_at(words.len() - tail_words);
-            let Some(areas) = self.areas_by_name.get(&tail.join(" ")) else {
+            let areas = self.areas_named(&tail.join(" "));
+            if areas.is_empty() {
                 continue;
-            };
+            }
+            let key = head.join(" ");
             let retry = Query {
-                key: head.join(" "),
+                directionals: directional_mask(&key),
+                key,
                 qualifiers: vec![Qualifier {
-                    areas: areas.clone(),
+                    readings: vec![QualifierReading {
+                        areas: Some(areas),
+                        postcode: None,
+                    }],
                 }],
-                directionals: query.directionals,
                 numbered: query.numbered,
                 bias: query.bias,
                 feature_word: None,
             };
-            let results = self.rank(&retry, self.name_candidates(&retry.key, &[]), limit);
+            let results = self.rank(&retry, self.key_candidates(&retry.key), limit);
             if !results.is_empty() {
                 return Some(results);
             }
@@ -298,12 +354,25 @@ impl Geocoder {
         None
     }
 
-    fn name_candidates(&self, key: &str, partial_keys: &[String]) -> Vec<Candidate> {
+    fn key_candidates(&self, key: &str) -> Vec<Candidate> {
+        let mut candidates = self.name_candidates(key, true);
+        if let Some(other) = other_directional_spelling(key) {
+            candidates.extend(self.name_candidates(&other, true));
+        }
+        if let Some(street_key) = street_key(key) {
+            candidates.extend(self.name_candidates(&street_key, false));
+        }
+        candidates
+    }
+
+    fn name_candidates(&self, key: &str, directionals_in_key: bool) -> Vec<Candidate> {
+        let partial_keys = partial_suffix_keys(key);
         let mut candidates = Vec::new();
         let candidate = |id, match_type| Candidate {
             id,
             match_type,
             fuzzy_score: 1.0,
+            directionals_in_key,
         };
         if let Some(value) = self.names.get(key) {
             candidates.extend(
@@ -341,7 +410,7 @@ impl Geocoder {
         candidates
     }
 
-    fn fuzzy_candidates(&self, key: &str) -> Vec<Candidate> {
+    fn fuzzy_candidates(&self, key: &str, directionals_in_key: bool) -> Vec<Candidate> {
         let chars = key.chars().count();
         if chars < FUZZY_MIN_CHARS {
             return Vec::new();
@@ -354,10 +423,15 @@ impl Geocoder {
         let Ok(automaton) = fst::automaton::Levenshtein::new(key, distance) else {
             return Vec::new();
         };
+        let directionals = directional_mask(key);
         let mut matches = Vec::new();
         let mut stream = self.names.search(automaton).into_stream();
         while let Some((found, value)) = stream.next() {
             let found = String::from_utf8_lossy(found);
+            // "north" and "south" are two edits apart
+            if directionals != 0 && directional_mask(&found) & directionals == 0 {
+                continue;
+            }
             let longest = chars.max(found.chars().count()) as f64;
             let similarity = 1.0 - levenshtein(key, &found) as f64 / longest;
             if similarity >= FUZZY_MIN_SCORE {
@@ -374,28 +448,64 @@ impl Geocoder {
                         id,
                         match_type: MatchType::Fuzzy,
                         fuzzy_score: similarity,
+                        directionals_in_key,
                     })
             })
             .collect()
     }
 
     // None drops the candidate
-    fn qualifier_fit(&self, chain: &Chain, qualifiers: &[Qualifier]) -> Option<QualifierFit> {
+    fn qualifier_fit(
+        &self,
+        row: &Row,
+        chain: &Chain,
+        qualifiers: &[Qualifier],
+    ) -> Option<QualifierFit> {
         let mut fit = QualifierFit {
             ignored: false,
             matched_level: 0,
         };
         for qualifier in qualifiers {
-            let matched = qualifier
-                .areas
+            let best = qualifier
+                .readings
+                .iter()
+                .filter_map(|reading| self.reading_fit(row, chain, reading))
+                .max_by_key(|fit| (!fit.ignored, fit.matched_level))?;
+            fit.ignored |= best.ignored;
+            fit.matched_level += best.matched_level;
+        }
+        Some(fit)
+    }
+
+    fn reading_fit(
+        &self,
+        row: &Row,
+        chain: &Chain,
+        reading: &QualifierReading,
+    ) -> Option<QualifierFit> {
+        let mut fit = QualifierFit {
+            ignored: false,
+            matched_level: 0,
+        };
+        if let Some(areas) = &reading.areas {
+            let matched = areas
                 .iter()
                 .filter(|area| chain.areas.contains(area))
                 .map(|area| u32::from(self.area_levels.get(*area as usize).copied().unwrap_or(0)))
                 .max();
             match matched {
-                Some(level) => fit.matched_level += level,
+                Some(level) => fit.matched_level = level,
                 None if chain.anchored => return None,
                 None => fit.ignored = true,
+            }
+        }
+        if let Some(asked) = &reading.postcode {
+            let tagged = self.details(row).address.postcode.unwrap_or_default();
+            let known = postcode_key(&tagged);
+            if known.is_empty() {
+                fit.ignored = true;
+            } else if !known.starts_with(asked.as_str()) && !asked.starts_with(known.as_str()) {
+                return None;
             }
         }
         Some(fit)
@@ -406,9 +516,9 @@ impl Geocoder {
         for candidate in candidates {
             best.entry(candidate.id)
                 .and_modify(|seen| {
-                    let better = (candidate.match_type, -candidate.fuzzy_score)
-                        < (seen.match_type, -seen.fuzzy_score);
-                    if better {
+                    let order =
+                        |c: &Candidate| (!c.directionals_in_key, c.match_type, -c.fuzzy_score);
+                    if order(&candidate) < order(seen) {
                         *seen = candidate;
                     }
                 })
@@ -419,11 +529,11 @@ impl Geocoder {
             .filter_map(|candidate| {
                 let row = self.row(candidate.id);
                 let chain = self.chains.get(row.chain as usize)?;
-                let qualifier = self.qualifier_fit(chain, &query.qualifiers)?;
+                let qualifier = self.qualifier_fit(&row, chain, &query.qualifiers)?;
                 let fit = QueryFit {
                     match_type: candidate.match_type,
                     numbered_query: query.numbered,
-                    directional: directional_fit(query.directionals, row.directionals),
+                    directional: directional_fit(query, &candidate, &row),
                     distance_km: query.bias.map(|bias| {
                         distance_km(bias.lon, bias.lat, to_degrees(row.lon), to_degrees(row.lat))
                     }),
@@ -491,17 +601,26 @@ impl Geocoder {
     }
 }
 
-fn directional_fit(query: u8, record: u8) -> Option<DirectionalFit> {
-    if query == 0 {
-        return None;
+fn street_key(key: &str) -> Option<String> {
+    let street_key = drop_directionals(key);
+    (!street_key.is_empty() && street_key != key).then_some(street_key)
+}
+
+fn directional_fit(query: &Query, candidate: &Candidate, row: &Row) -> Option<DirectionalFit> {
+    if query.directionals == 0 {
+        let found_by_street =
+            row.kind == FeatureKind::Street || (row.kind == FeatureKind::Address && query.numbered);
+        return (found_by_street && row.directionals != 0).then_some(DirectionalFit::Unasked);
     }
-    Some(if record == 0 {
-        DirectionalFit::Absent
-    } else if record & query != 0 {
-        DirectionalFit::Same
-    } else {
-        DirectionalFit::Different
-    })
+    Some(
+        if candidate.directionals_in_key || row.directionals & query.directionals != 0 {
+            DirectionalFit::Same
+        } else if row.directionals == 0 {
+            DirectionalFit::Absent
+        } else {
+            DirectionalFit::Different
+        },
+    )
 }
 
 fn levenshtein(a: &str, b: &str) -> usize {

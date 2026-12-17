@@ -1,5 +1,5 @@
 use crate::geometry::{BandedArea, Coord};
-use geokode_core::address::{PlaceClass, normalize_for_match};
+use geokode_core::address::{PlaceClass, normalize_name};
 use geokode_core::spatial::{IndexedPoint, KdTree, encode_kd_tree};
 use rstar::primitives::{GeomWithData, Rectangle};
 use rstar::{AABB, RTree};
@@ -27,7 +27,7 @@ impl AreaName {
     pub fn new(display: String, names: &[String]) -> Self {
         AreaName {
             display,
-            variants: names.iter().map(|n| normalize_for_match(n)).collect(),
+            variants: names.iter().map(|n| normalize_name(n)).collect(),
         }
     }
 
@@ -35,7 +35,7 @@ impl AreaName {
     pub fn read_for(&self, own_names: &[&str], lead: Option<&str>) -> String {
         let own = own_names
             .iter()
-            .any(|name| self.variants.contains(&normalize_for_match(name)));
+            .any(|name| self.variants.contains(&normalize_name(name)));
         match lead {
             Some(lead) if own => lead.to_string(),
             _ => self.display.clone(),

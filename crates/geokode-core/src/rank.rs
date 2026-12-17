@@ -47,6 +47,8 @@ const FUZZY_MATCH: f64 = 100.0;
 const HOUSE_NUMBER_ADDRESS_BOOST: f64 = 400.0;
 const DIRECTIONAL_MISMATCH_PENALTY: f64 = 1000.0;
 const DIRECTIONAL_ABSENT_PENALTY: f64 = 500.0;
+// above the notable and language terms, below the bias of a street close by
+const DIRECTIONAL_UNASKED_PENALTY: f64 = 10.0;
 const IGNORED_QUALIFIER_PENALTY: f64 = 50.0;
 const QUALIFIER_LEVEL_WEIGHT: f64 = 2.0;
 // above any tier gap, so "mount x" puts the peak before the region named x
@@ -144,7 +146,7 @@ impl Importance {
 pub struct QueryFit {
     pub match_type: MatchType,
     pub numbered_query: bool,
-    // None when the query names no directional
+    // None when the query has no directional, unless the street has one
     pub directional: Option<DirectionalFit>,
     pub distance_km: Option<f64>,
     pub ignored_qualifier: bool,
@@ -159,6 +161,7 @@ pub enum DirectionalFit {
     Same,
     Absent,
     Different,
+    Unasked,
 }
 
 pub fn score(importance: f32, kind: FeatureKind, feature: u8, fit: &QueryFit) -> f64 {
@@ -175,6 +178,7 @@ pub fn score(importance: f32, kind: FeatureKind, feature: u8, fit: &QueryFit) ->
         None | Some(DirectionalFit::Same) => 0.0,
         Some(DirectionalFit::Absent) => DIRECTIONAL_ABSENT_PENALTY,
         Some(DirectionalFit::Different) => DIRECTIONAL_MISMATCH_PENALTY,
+        Some(DirectionalFit::Unasked) => DIRECTIONAL_UNASKED_PENALTY,
     };
     if fit.ignored_qualifier {
         score -= IGNORED_QUALIFIER_PENALTY;

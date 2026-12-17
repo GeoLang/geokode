@@ -33,6 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole text matches nothing.
 
 ### Fixed
+- 2026-12-17: "North Korea" and "South Korea" answered with the same country,
+  and "Sudan" could answer with South Sudan. Directionals were dropped from
+  every name, and now only from streets and house numbers. The same fault let
+  South Carolina through ", North Carolina" and made ", NE" match no area, so
+  "Omaha, NE" found nothing. A typo search no longer answers "South Dakota" with
+  North Dakota. The index format is version 3, rebuild existing indexes.
+- 2026-12-17: "Korea" without a directional no longer finds either country unless
+  one is tagged with that name.
+- 2026-12-17: an address with a postcode after the comma found nothing, such as
+  "Bahnhofstrasse 1, 8001 Zürich" or "123 Main St, Springfield, IL 62701". The
+  postcode is now compared with the record's own.
+- 2026-12-17: "100 Queen St" ranks 100 Queen Street above 100 Queen Street West.
 - 2026-11-05: a `GEOKODE_JWT_SECRET` that is set but not valid UTF-8 stops the
   server at startup with an error naming the variable. It used to count as
   unset, which turned auth off.

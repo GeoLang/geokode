@@ -8,7 +8,7 @@ use crate::geometry::{
 };
 use crate::openaddresses::{IngestError, read_openaddresses};
 use crate::pbf::{self, RelationCandidate, Role, Scan, Selection, WayCandidate};
-use geokode_core::address::{FeatureKind, OsmType, PlaceClass, normalize_for_match};
+use geokode_core::address::{FeatureKind, OsmType, PlaceClass, normalize_name, normalize_street};
 use geokode_core::index::{
     Coverage, IndexSummary, IndexWriter, PreparedRecord, Record, padded_extent,
 };
@@ -212,11 +212,7 @@ fn place_named(containment: &Containment, absorbable: &Absorbable, mut record: R
             }
         }
         // still found by house number, as the address record it replaces was
-        if let (Some(number), Some(street)) = (&address.house_number, &address.street) {
-            record
-                .name_variants
-                .extend([format!("{number} {street}"), format!("{street} {number}")]);
-        }
+        record.found_by_house_number = true;
     }
     Placed {
         absorbed,
@@ -388,7 +384,7 @@ fn merged_node<'a>(
     if role == Role::AdminCentre && !municipal {
         return None;
     }
-    let own_name = normalize_for_match(relation.tagged.name.as_deref()?);
+    let own_name = normalize_name(relation.tagged.name.as_deref()?);
     relation
         .members
         .iter()
@@ -399,7 +395,7 @@ fn merged_node<'a>(
                 .tagged
                 .name
                 .as_deref()
-                .is_some_and(|name| normalize_for_match(name) == own_name);
+                .is_some_and(|name| normalize_name(name) == own_name);
             same.then_some((m.id, node))
         })
 }
@@ -707,7 +703,7 @@ fn way_outcome(
             (shape.point[1] / STREET_CELL_DEGREES).floor() as i32,
         ),
     };
-    let key = (normalize_for_match(&name), group_area);
+    let key = (normalize_street(&name), group_area);
     Some(WayOutcome::Street(
         key,
         StreetGroup {
