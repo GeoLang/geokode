@@ -7,3 +7,5 @@ It contains OpenStreetMap data, © OpenStreetMap contributors, available under t
 `monaco-bnp-address.osm.pbf` is node 12323382259 from that extract with invented `addr:housenumber`, `addr:street` and `addr:postcode` tags added, so a named POI can take in an address object whose tags differ from its own.
 
 `famous.osm.pbf` holds objects copied with their real tags from the Geofabrik ile-de-france, new-york and washington extracts and the OpenStreetMap API on 2026-09-24: the Eiffel Tower and its Texas replica, Central Park and the Central Park village in Washington, the Kilimanjaro massif and one Mount Kilimanjaro Street, the Tokyo and Kyiv place nodes, and the Paris, Springfield and Portland settlements. © OpenStreetMap contributors, ODbL.
+
+`queen-street.osm.pbf` is ways 34551383 and 34551384 (Queen Street East) and 446784162 and 446810242 (Queen Street West) from a BBBike Toronto extract of 2026-09-18. © OpenStreetMap contributors, ODbL.

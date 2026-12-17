@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Bahnhofstrasse 1, 8001 Zürich" or "123 Main St, Springfield, IL 62701". The
   postcode is now compared with the record's own.
 - 2026-12-17: "100 Queen St" ranks 100 Queen Street above 100 Queen Street West.
+- 2026-12-17: Queen Street East and Queen Street West in one city were stored as
+  one street with the name of the longer way. They are two records.
 - 2026-11-05: a `GEOKODE_JWT_SECRET` that is set but not valid UTF-8 stops the
   server at startup with an error naming the variable. It used to count as
   unset, which turned auth off.

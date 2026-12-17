@@ -8,7 +8,9 @@ use crate::geometry::{
 };
 use crate::openaddresses::{IngestError, read_openaddresses};
 use crate::pbf::{self, RelationCandidate, Role, Scan, Selection, WayCandidate};
-use geokode_core::address::{FeatureKind, OsmType, PlaceClass, normalize_name, normalize_street};
+use geokode_core::address::{
+    FeatureKind, OsmType, PlaceClass, directional_mask, normalize_name, normalize_street,
+};
 use geokode_core::index::{
     Coverage, IndexSummary, IndexWriter, PreparedRecord, Record, padded_extent,
 };
@@ -560,7 +562,7 @@ pub fn build(input: &BuildInput) -> Result<IndexSummary, BuildError> {
     flush_nodes(&mut sink, &mut batch)?;
     log_step(started, "nodes indexed".to_string());
 
-    let mut streets: HashMap<(String, StreetGroupArea), StreetGroup> = HashMap::new();
+    let mut streets: HashMap<StreetGroupKey, StreetGroup> = HashMap::new();
     let mut way_batch = Vec::with_capacity(BATCH);
     let mut flush_ways = |sink: &mut Sink, batch: &mut Vec<WayCandidate>| -> io::Result<()> {
         let outcomes: Vec<WayOutcome> = batch
@@ -625,6 +627,13 @@ enum StreetGroupArea {
     Cell(i32, i32),
 }
 
+#[derive(PartialEq, Eq, Hash)]
+struct StreetGroupKey {
+    name: String,
+    directionals: u8,
+    area: StreetGroupArea,
+}
+
 struct StreetGroup {
     name: String,
     variants: Vec<String>,
@@ -671,7 +680,7 @@ impl StreetGroup {
 
 enum WayOutcome {
     Record(Box<Placed>),
-    Street((String, StreetGroupArea), StreetGroup),
+    Street(StreetGroupKey, StreetGroup),
 }
 
 fn way_outcome(
@@ -703,7 +712,11 @@ fn way_outcome(
             (shape.point[1] / STREET_CELL_DEGREES).floor() as i32,
         ),
     };
-    let key = (normalize_street(&name), group_area);
+    let key = StreetGroupKey {
+        name: normalize_street(&name),
+        directionals: directional_mask(&name),
+        area: group_area,
+    };
     Some(WayOutcome::Street(
         key,
         StreetGroup {
