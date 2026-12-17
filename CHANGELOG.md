@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole text matches nothing.
 
 ### Fixed
+- 2026-12-17: a common street name with a city found nothing or the wrong town, such
+  as "Bahnhofstrasse, Zürich" on the planet index. Only the first 2,000 records
+  of a name were compared with the city, and with the `lat` and `lon` bias. All
+  of them are now. No index rebuild needed.
 - 2026-12-17: "North Korea" and "South Korea" answered with the same country,
   and "Sudan" could answer with South Sudan. Directionals were dropped from
   every name, and now only from streets and house numbers. The same fault let

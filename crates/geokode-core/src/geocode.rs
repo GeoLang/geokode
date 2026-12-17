@@ -12,13 +12,13 @@ use crate::rank::{DirectionalFit, QueryFit, feature_word, fits_feature_word, sco
 use crate::spatial::{KdTree, distance_km, to_degrees};
 use fst::{Automaton, IntoStreamer, Streamer};
 use memmap2::Mmap;
+use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-const EXACT_CANDIDATES: usize = 2000;
 const PREFIX_KEYS_SCANNED: usize = 50_000;
 const PREFIX_KEYS_KEPT: usize = 64;
 const CANDIDATES_PER_PREFIX_KEY: usize = 64;
@@ -204,14 +204,14 @@ impl Geocoder {
         Details::decode(bytes, &self.labels).expect("details were written by IndexWriter")
     }
 
-    fn posting(&self, value: u64, limit: usize) -> impl Iterator<Item = u32> + '_ {
+    fn posting(&self, value: u64) -> impl Iterator<Item = u32> + '_ {
         let start = posting_offset(value) as usize;
         let word = |at: usize| {
             let bytes = &self.postings[at..at + 4];
             u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
         };
         let count = word(start) as usize;
-        (0..count.min(limit)).map(move |i| word(start + 4 + i * 4))
+        (0..count).map(move |i| word(start + 4 + i * 4))
     }
 
     pub fn forward(&self, query: &str, limit: usize, bias: Option<Point>) -> Vec<GeoResult> {
@@ -243,7 +243,7 @@ impl Geocoder {
         if query.key.is_empty() {
             return Vec::new();
         }
-        let mut candidates = self.key_candidates(&query.key);
+        let mut candidates = self.key_candidates(&query.key, &query.qualifiers);
         let exact = candidates.iter().any(|c| c.match_type == MatchType::Exact);
         // "mount kilimanjaro" also finds the massif tagged plain "Kilimanjaro"
         if !exact
@@ -252,15 +252,15 @@ impl Geocoder {
         {
             query.feature_word = Some(word);
             candidates.extend(
-                self.key_candidates(rest)
+                self.key_candidates(rest, &query.qualifiers)
                     .into_iter()
                     .filter(|c| fits_feature_word(word, self.row(c.id).feature)),
             );
         }
         if fallbacks == Fallbacks::Forward && !exact {
-            candidates.extend(self.fuzzy_candidates(&query.key, true));
+            candidates.extend(self.fuzzy_candidates(&query.key, true, &query.qualifiers));
             if let Some(street_key) = street_key(&query.key) {
-                candidates.extend(self.fuzzy_candidates(&street_key, false));
+                candidates.extend(self.fuzzy_candidates(&street_key, false, &query.qualifiers));
             }
         }
         let results = self.rank(&query, candidates, limit);
@@ -346,7 +346,8 @@ impl Geocoder {
                 bias: query.bias,
                 feature_word: None,
             };
-            let results = self.rank(&retry, self.key_candidates(&retry.key), limit);
+            let candidates = self.key_candidates(&retry.key, &retry.qualifiers);
+            let results = self.rank(&retry, candidates, limit);
             if !results.is_empty() {
                 return Some(results);
             }
@@ -354,18 +355,40 @@ impl Geocoder {
         None
     }
 
-    fn key_candidates(&self, key: &str) -> Vec<Candidate> {
-        let mut candidates = self.name_candidates(key, true);
+    fn key_candidates(&self, key: &str, qualifiers: &[Qualifier]) -> Vec<Candidate> {
+        let mut candidates = self.name_candidates(key, true, qualifiers);
         if let Some(other) = other_directional_spelling(key) {
-            candidates.extend(self.name_candidates(&other, true));
+            candidates.extend(self.name_candidates(&other, true, qualifiers));
         }
         if let Some(street_key) = street_key(key) {
-            candidates.extend(self.name_candidates(&street_key, false));
+            candidates.extend(self.name_candidates(&street_key, false, qualifiers));
         }
         candidates
     }
 
-    fn name_candidates(&self, key: &str, directionals_in_key: bool) -> Vec<Candidate> {
+    fn best_fitting(&self, value: u64, qualifiers: &[Qualifier], limit: usize) -> Vec<u32> {
+        if qualifiers.is_empty() {
+            return self.posting(value).take(limit).collect();
+        }
+        let mut fitting: Vec<(QualifierFit, u32)> = self
+            .posting(value)
+            .filter_map(|id| {
+                let row = self.row(id);
+                let chain = self.chains.get(row.chain as usize)?;
+                Some((self.qualifier_fit(&row, chain, qualifiers)?, id))
+            })
+            .collect();
+        fitting.sort_by_key(|(fit, _)| (fit.ignored, Reverse(fit.matched_level)));
+        fitting.truncate(limit);
+        fitting.into_iter().map(|(_, id)| id).collect()
+    }
+
+    fn name_candidates(
+        &self,
+        key: &str,
+        directionals_in_key: bool,
+        qualifiers: &[Qualifier],
+    ) -> Vec<Candidate> {
         let partial_keys = partial_suffix_keys(key);
         let mut candidates = Vec::new();
         let candidate = |id, match_type| Candidate {
@@ -376,7 +399,7 @@ impl Geocoder {
         };
         if let Some(value) = self.names.get(key) {
             candidates.extend(
-                self.posting(value, EXACT_CANDIDATES)
+                self.posting(value)
                     .map(|id| candidate(id, MatchType::Exact)),
             );
         }
@@ -395,22 +418,28 @@ impl Geocoder {
                 if found == key.as_bytes() {
                     continue;
                 }
-                best_keys.push(std::cmp::Reverse((key_importance(value), value)));
+                best_keys.push(Reverse((key_importance(value), value)));
                 if best_keys.len() > PREFIX_KEYS_KEPT {
                     best_keys.pop();
                 }
             }
         }
-        for std::cmp::Reverse((_, value)) in best_keys {
+        for Reverse((_, value)) in best_keys {
             candidates.extend(
-                self.posting(value, CANDIDATES_PER_PREFIX_KEY)
+                self.best_fitting(value, qualifiers, CANDIDATES_PER_PREFIX_KEY)
+                    .into_iter()
                     .map(|id| candidate(id, MatchType::Prefix)),
             );
         }
         candidates
     }
 
-    fn fuzzy_candidates(&self, key: &str, directionals_in_key: bool) -> Vec<Candidate> {
+    fn fuzzy_candidates(
+        &self,
+        key: &str,
+        directionals_in_key: bool,
+        qualifiers: &[Qualifier],
+    ) -> Vec<Candidate> {
         let chars = key.chars().count();
         if chars < FUZZY_MIN_CHARS {
             return Vec::new();
@@ -443,7 +472,8 @@ impl Geocoder {
         matches
             .into_iter()
             .flat_map(|(similarity, value)| {
-                self.posting(value, CANDIDATES_PER_FUZZY_KEY)
+                self.best_fitting(value, qualifiers, CANDIDATES_PER_FUZZY_KEY)
+                    .into_iter()
                     .map(move |id| Candidate {
                         id,
                         match_type: MatchType::Fuzzy,

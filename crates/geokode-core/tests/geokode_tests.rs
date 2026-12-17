@@ -818,3 +818,58 @@ fn a_qualifier_matches_the_english_or_the_local_name() {
     }
     assert!(geocoder.forward("Matterhorn, Italia", 1, None).is_empty());
 }
+
+const ZURICH: Point = Point {
+    lon: 8.54,
+    lat: 47.37,
+};
+
+// more streets in one canton than any per-key candidate cap, the one in the city comes last
+fn bahnhofstrassen() -> TestIndex {
+    let directory = tempfile::tempdir().unwrap();
+    let mut writer = IndexWriter::create(directory.path()).unwrap();
+    let canton = writer.add_area(&["Zürich".to_string()], 4);
+    let city = writer.add_area(&["Zürich".to_string()], 8);
+    let town = writer.add_area(&["Rafz".to_string()], 8);
+    for _ in 0..3_000 {
+        let record = street("Bahnhofstrasse", "Rafz", 47.61, 8.54);
+        writer
+            .add(PreparedRecord::new(record), vec![canton, town], true)
+            .unwrap();
+    }
+    let record = street("Bahnhofstrasse", "Zürich", ZURICH.lat, ZURICH.lon);
+    writer
+        .add(PreparedRecord::new(record), vec![canton, city], true)
+        .unwrap();
+    writer.finish().unwrap();
+    let geocoder = Geocoder::open(directory.path()).unwrap();
+    TestIndex {
+        _directory: directory,
+        geocoder,
+    }
+}
+
+#[test]
+fn an_area_finds_the_last_of_thousands_of_same_named_streets() {
+    let geocoder = bahnhofstrassen();
+    let typed = geocoder.autocomplete("Bahnhofst, Zürich", 10, None);
+    assert_eq!(typed[0].address.city.as_deref(), Some("Zürich"));
+    for query in [
+        "Bahnhofstrasse, Zürich",
+        "Bahnhofstrasse Zürich",
+        "Bahnhofstrase, Zürich",
+    ] {
+        let results = geocoder.forward(query, 10, None);
+        assert_eq!(
+            results[0].address.city.as_deref(),
+            Some("Zürich"),
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn a_bias_finds_the_nearest_of_thousands_of_same_named_streets() {
+    let results = bahnhofstrassen().forward("Bahnhofstrasse", 1, Some(ZURICH));
+    assert_eq!(results[0].address.city.as_deref(), Some("Zürich"));
+}
