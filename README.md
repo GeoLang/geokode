@@ -107,7 +107,7 @@ curl http://localhost:3000/health
 ```
 
 - `/forward` and `/autocomplete`: `q` of 1 to 256 characters after trimming, `limit` 1 to 50 (default 5), and optionally both `lat` and `lon` as a bias. `/autocomplete` skips the typo search.
-- `/reverse`: `lat` and `lon` required, `limit` 1 to 50 (default 5). Inside the coverage of an address input (its PBF header bbox, or its extent padded by the widest gap between neighbouring addresses) it answers with the nearest addresses. Elsewhere it answers with the nearest settlements within 25 km, or nothing.
+- `/reverse`: `lat` and `lon` required, `limit` 1 to 50 (default 5). Inside the coverage of an address input (its PBF header bbox, or its extent padded by the widest gap between neighbouring addresses) it answers with the nearest addresses within 1 km. Elsewhere, or with no address that close, it answers with the nearest settlements within 25 km, or nothing.
 - `/batch`: 1 to 100 queries of 1 to 256 characters, `limit` 1 to 5 (default 1), body at most 64 KiB. Results come back in query order.
 - Any broken cap answers 400 with `{"error": "<sentence>"}`.
 

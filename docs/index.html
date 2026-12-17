@@ -64,7 +64,7 @@
 </div>
 <div class="feature-card">
 <h3>Reverse</h3>
-<p>Inside an address input's coverage, the nearest addresses. Elsewhere, the nearest settlements within 25 km.</p>
+<p>Inside an address input's coverage, the nearest addresses within 1 km. Elsewhere, or with no address that close, the nearest settlements within 25 km.</p>
 </div>
 <div class="feature-card">
 <h3>Build once, serve from disk</h3>
@@ -98,7 +98,7 @@
 </div>
 <div class="endpoint">
 <span class="method">GET</span> <span class="path">/reverse?lat=47.37&amp;lon=8.54&amp;limit=5</span>
-<div class="desc">Nearest addresses, or nearest settlements outside address coverage</div>
+<div class="desc">Addresses within 1 km, or the nearest settlements within 25 km</div>
 </div>
 <div class="endpoint">
 <span class="method">POST</span> <span class="path">/batch</span>

@@ -57,8 +57,8 @@ paths:
     get:
       summary: Reverse geocode
       description: >
-        Inside the coverage of an address input, the nearest addresses. Elsewhere, the nearest
-        settlements within 25 km, or nothing.
+        Inside the coverage of an address input, the nearest addresses within 1 km. Elsewhere, or
+        with no address that close, the nearest settlements within 25 km, or nothing.
       parameters:
         - name: lat
           in: query

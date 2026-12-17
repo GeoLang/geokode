@@ -8,11 +8,14 @@ use crate::index::{
     META_FILE, Meta, NAMES_FILE, POSTINGS_FILE, ROW_BYTES, ROWS_FILE, Row, SETTLEMENT_POINTS_FILE,
     key_importance, posting_offset,
 };
-use crate::rank::{DirectionalFit, QueryFit, feature_word, fits_feature_word, score};
+use crate::rank::{
+    DirectionalFit, LOWEST_SETTLEMENT_IMPORTANCE, QueryFit, area_score, feature_word,
+    fits_feature_word, score,
+};
 use crate::spatial::{KdTree, distance_km, to_degrees};
 use fst::{Automaton, IntoStreamer, Streamer};
 use memmap2::Mmap;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File;
 use std::io;
@@ -31,7 +34,7 @@ const IGNORED_QUALIFIER_CONFIDENCE: f64 = 0.6;
 const TRAILING_QUALIFIER_MAX_WORDS: usize = 3;
 const DUTCH_POSTCODE_DIGITS: usize = 4;
 const DUTCH_POSTCODE_LETTERS: usize = 2;
-const REVERSE_ADDRESS_MAX_KM: f64 = f64::INFINITY;
+const REVERSE_ADDRESS_MAX_KM: f64 = 1.0;
 const REVERSE_SETTLEMENT_MAX_KM: f64 = 25.0;
 const REVERSE_CONFIDENCE_PER_KM: f64 = 0.09;
 
@@ -85,14 +88,19 @@ struct Qualifier {
 
 struct QualifierReading {
     // None when the qualifier is only a postcode
-    areas: Option<Vec<u32>>,
+    areas: Option<Vec<NamedArea>>,
     postcode: Option<String>,
+}
+
+struct NamedArea {
+    id: u32,
+    score: f64,
 }
 
 struct QualifierFit {
     // nothing in the record could confirm or contradict a qualifier
     ignored: bool,
-    matched_level: u32,
+    area_score: f64,
 }
 
 struct Query {
@@ -118,6 +126,14 @@ enum Fallbacks {
     // forward also tries typos and a trailing area without a comma
     Forward,
     Autocomplete,
+}
+
+impl QualifierFit {
+    fn better_first(&self, other: &Self) -> Ordering {
+        self.ignored
+            .cmp(&other.ignored)
+            .then(other.area_score.total_cmp(&self.area_score))
+    }
 }
 
 impl Geocoder {
@@ -308,12 +324,36 @@ impl Geocoder {
         Qualifier { readings }
     }
 
-    fn areas_named(&self, key: &str) -> Vec<u32> {
+    fn areas_named(&self, key: &str) -> Vec<NamedArea> {
         std::iter::once(key.to_string())
             .chain(other_directional_spelling(key))
-            .filter_map(|name| self.areas_by_name.get(&name))
-            .flatten()
-            .copied()
+            .filter_map(|name| Some((self.areas_by_name.get(&name)?, name)))
+            .flat_map(|(areas, name)| {
+                let settlements = self.settlements_named(&name);
+                areas.iter().map(move |&id| {
+                    let level = self.area_levels.get(id as usize).copied().unwrap_or(0);
+                    // postings list the most important record first
+                    let importance = settlements
+                        .iter()
+                        .find(|row| self.chains[row.chain as usize].areas.contains(&id))
+                        .map(|row| row.importance);
+                    NamedArea {
+                        id,
+                        score: area_score(level, importance),
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn settlements_named(&self, key: &str) -> Vec<Row> {
+        let Some(value) = self.names.get(key) else {
+            return Vec::new();
+        };
+        self.posting(value)
+            .map(|id| self.row(id))
+            .take_while(|row| row.importance >= LOWEST_SETTLEMENT_IMPORTANCE)
+            .filter(|row| matches!(row.kind, FeatureKind::Place | FeatureKind::Boundary))
             .collect()
     }
 
@@ -378,7 +418,7 @@ impl Geocoder {
                 Some((self.qualifier_fit(&row, chain, qualifiers)?, id))
             })
             .collect();
-        fitting.sort_by_key(|(fit, _)| (fit.ignored, Reverse(fit.matched_level)));
+        fitting.sort_by(|(a, _), (b, _)| a.better_first(b));
         fitting.truncate(limit);
         fitting.into_iter().map(|(_, id)| id).collect()
     }
@@ -493,16 +533,16 @@ impl Geocoder {
     ) -> Option<QualifierFit> {
         let mut fit = QualifierFit {
             ignored: false,
-            matched_level: 0,
+            area_score: 0.0,
         };
         for qualifier in qualifiers {
             let best = qualifier
                 .readings
                 .iter()
                 .filter_map(|reading| self.reading_fit(row, chain, reading))
-                .max_by_key(|fit| (!fit.ignored, fit.matched_level))?;
+                .min_by(QualifierFit::better_first)?;
             fit.ignored |= best.ignored;
-            fit.matched_level += best.matched_level;
+            fit.area_score += best.area_score;
         }
         Some(fit)
     }
@@ -515,16 +555,16 @@ impl Geocoder {
     ) -> Option<QualifierFit> {
         let mut fit = QualifierFit {
             ignored: false,
-            matched_level: 0,
+            area_score: 0.0,
         };
         if let Some(areas) = &reading.areas {
             let matched = areas
                 .iter()
-                .filter(|area| chain.areas.contains(area))
-                .map(|area| u32::from(self.area_levels.get(*area as usize).copied().unwrap_or(0)))
-                .max();
+                .filter(|area| chain.areas.contains(&area.id))
+                .map(|area| area.score)
+                .max_by(f64::total_cmp);
             match matched {
-                Some(level) => fit.matched_level = level,
+                Some(score) => fit.area_score = score,
                 None if chain.anchored => return None,
                 None => fit.ignored = true,
             }
@@ -568,7 +608,7 @@ impl Geocoder {
                         distance_km(bias.lon, bias.lat, to_degrees(row.lon), to_degrees(row.lat))
                     }),
                     ignored_qualifier: qualifier.ignored,
-                    qualifier_level: qualifier.matched_level,
+                    area_score: qualifier.area_score,
                     feature_word: query.feature_word,
                 };
                 let value = score(row.importance, row.kind, row.feature, &fit);
@@ -613,13 +653,17 @@ impl Geocoder {
 
     pub fn reverse(&self, lon: f64, lat: f64, limit: usize) -> Vec<GeoResult> {
         let covered = self.address_coverage.iter().any(|c| c.contains(lon, lat));
-        let neighbours = if covered {
+        let mut neighbours = if covered {
             self.addresses
                 .nearest(lon, lat, limit, REVERSE_ADDRESS_MAX_KM)
         } else {
-            self.settlements
-                .nearest(lon, lat, limit, REVERSE_SETTLEMENT_MAX_KM)
+            Vec::new()
         };
+        if neighbours.is_empty() {
+            neighbours = self
+                .settlements
+                .nearest(lon, lat, limit, REVERSE_SETTLEMENT_MAX_KM);
+        }
         neighbours
             .into_iter()
             .map(|neighbour| {

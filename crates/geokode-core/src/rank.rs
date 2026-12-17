@@ -12,17 +12,19 @@ const PLACE_TIERS: &[(PlaceClass, f32)] = &[
     (PlaceClass::Island, 140.0),
     (PlaceClass::Suburb, 130.0),
     (PlaceClass::Hamlet, 120.0),
-    (PlaceClass::Neighbourhood, 110.0),
+    (PlaceClass::Neighbourhood, LOWEST_SETTLEMENT_IMPORTANCE),
     // localities, farms and squares rank with pois
     (PlaceClass::Other, 72.0),
 ];
+
+pub const LOWEST_SETTLEMENT_IMPORTANCE: f32 = 110.0;
 
 const ADMIN_LEVEL_TIERS: &[(u8, f32)] = &[
     (2, 220.0),
     (4, 190.0),
     (6, 150.0),
     (8, 140.0),
-    (u8::MAX, 110.0),
+    (u8::MAX, LOWEST_SETTLEMENT_IMPORTANCE),
 ];
 
 // a notable poi outranks a same-named street, a plain one does not
@@ -50,7 +52,11 @@ const DIRECTIONAL_ABSENT_PENALTY: f64 = 500.0;
 // above the notable and language terms, below the bias of a street close by
 const DIRECTIONAL_UNASKED_PENALTY: f64 = 10.0;
 const IGNORED_QUALIFIER_PENALTY: f64 = 50.0;
-const QUALIFIER_LEVEL_WEIGHT: f64 = 2.0;
+const AREA_LEVEL_WEIGHT: f64 = 2.0;
+// puts a street in the city of Ottawa before one in a county of that name, below the bias
+const AREA_IMPORTANCE_WEIGHT: f64 = 0.3;
+// states, the areas most often named by a code no record has: "Springfield, IL"
+const USUAL_AREA_IMPORTANCE: f32 = 190.0;
 // above any tier gap, so "mount x" puts the peak before the region named x
 const FEATURE_WORD_FIT: f64 = 150.0;
 // lifts a nearby town over a far city, never a poi over a settlement
@@ -150,8 +156,8 @@ pub struct QueryFit {
     pub directional: Option<DirectionalFit>,
     pub distance_km: Option<f64>,
     pub ignored_qualifier: bool,
-    // summed admin levels the qualifiers matched
-    pub qualifier_level: u32,
+    // summed over the areas the qualifiers matched
+    pub area_score: f64,
     // the feature word the query led with, see FEATURE_WORDS
     pub feature_word: Option<usize>,
 }
@@ -162,6 +168,11 @@ pub enum DirectionalFit {
     Absent,
     Different,
     Unasked,
+}
+
+pub fn area_score(admin_level: u8, importance: Option<f32>) -> f64 {
+    let above_usual = importance.unwrap_or(USUAL_AREA_IMPORTANCE) - USUAL_AREA_IMPORTANCE;
+    AREA_LEVEL_WEIGHT * f64::from(admin_level) + AREA_IMPORTANCE_WEIGHT * f64::from(above_usual)
 }
 
 pub fn score(importance: f32, kind: FeatureKind, feature: u8, fit: &QueryFit) -> f64 {
@@ -183,7 +194,7 @@ pub fn score(importance: f32, kind: FeatureKind, feature: u8, fit: &QueryFit) ->
     if fit.ignored_qualifier {
         score -= IGNORED_QUALIFIER_PENALTY;
     }
-    score += QUALIFIER_LEVEL_WEIGHT * f64::from(fit.qualifier_level);
+    score += fit.area_score;
     if fit
         .feature_word
         .is_some_and(|word| fits_feature_word(word, feature))
@@ -226,7 +237,7 @@ mod tests {
             directional: None,
             distance_km,
             ignored_qualifier: false,
-            qualifier_level: 0,
+            area_score: 0.0,
             feature_word: None,
         }
     }

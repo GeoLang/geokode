@@ -693,6 +693,28 @@ fn inside_address_coverage_reverse_answers_only_with_addresses() {
 }
 
 #[test]
+fn a_town_answers_a_reverse_lookup_when_no_address_is_within_a_kilometre() {
+    let index = build(
+        vec![
+            address("2 Jasper Avenue, Toronto, ON", 43.6835, -79.4830),
+            place("Nearby", PlaceClass::Town, None, 43.8000, -79.4830),
+        ],
+        covering(-80.0, 43.0, -79.0, 44.0),
+    );
+
+    // 0.0135 degrees of latitude north of the address is 1.5 km
+    let results = index.reverse(-79.4830, 43.6970, 3);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].name.as_deref(), Some("Nearby"));
+
+    let within_reach = index.reverse(-79.4830, 43.6880, 3);
+    assert_eq!(within_reach.len(), 1);
+    assert_eq!(within_reach[0].kind, FeatureKind::Address);
+
+    assert!(index.reverse(-79.4830, 43.2000, 3).is_empty());
+}
+
+#[test]
 fn outside_address_coverage_reverse_answers_with_the_nearest_settlement() {
     let index = build(
         vec![
@@ -788,6 +810,52 @@ fn a_qualifier_prefers_the_city_over_the_same_named_state() {
     let results = geocoder.forward("Bahnhofstrasse 1, Zürich", 2, None);
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].lat, 47.37);
+}
+
+#[test]
+fn a_street_in_a_city_comes_before_streets_in_counties_and_towns_of_the_same_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut writer = IndexWriter::create(directory.path()).unwrap();
+    let ottawa = ["Ottawa".to_string()];
+    let town = writer.add_area(&ottawa, 8);
+    let county = writer.add_area(&["Ottawa".to_string(), "Ottawa County".to_string()], 6);
+    let city = writer.add_area(&ottawa, 6);
+    let places = [
+        (town, PlaceClass::Town, 18_000, 41.35, -88.85),
+        (county, PlaceClass::County, 300_000, 42.95, -85.98),
+        (city, PlaceClass::City, 1_000_000, 45.42, -75.69),
+    ];
+    for (area, class, population, lat, lon) in places {
+        writer
+            .add(
+                PreparedRecord::new(place("Ottawa", class, Some(population), lat, lon)),
+                vec![area],
+                true,
+            )
+            .unwrap();
+        let mut main_street = street("Main Street", "Somewhere", lat, lon);
+        main_street.notable = class == PlaceClass::County;
+        writer
+            .add(PreparedRecord::new(main_street), vec![area], true)
+            .unwrap();
+    }
+    writer.finish().unwrap();
+    let geocoder = Geocoder::open(directory.path()).unwrap();
+
+    for results in [
+        geocoder.forward("Main Street, Ottawa", 5, None),
+        geocoder.forward("Main Street Ottawa", 5, None),
+        geocoder.autocomplete("Main Str, Ottawa", 5, None),
+    ] {
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].lat, 45.42);
+    }
+    let near_the_county = Point {
+        lon: -85.98,
+        lat: 42.95,
+    };
+    let biased = geocoder.forward("Main Street, Ottawa", 5, Some(near_the_county));
+    assert_eq!(biased[0].lat, 42.95);
 }
 
 #[test]

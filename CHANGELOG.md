@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole text matches nothing.
 
 ### Fixed
+- 2026-12-17: "Main Street, Ottawa" listed nine streets in two US counties named
+  Ottawa before the one in Ottawa, Ontario. A street in the most important place
+  with the asked name now comes first. No index rebuild needed.
+- 2026-12-17: inside address coverage `/reverse` answered with an address at any
+  distance, at confidence 0, when a town was close by. It now answers with addresses
+  within 1 km, then with settlements within 25 km, then with nothing.
 - 2026-12-17: a common street name with a city found nothing or the wrong town, such
   as "Bahnhofstrasse, Zürich" on the planet index. Only the first 2,000 records
   of a name were compared with the city, and with the `lat` and `lon` bias. All
