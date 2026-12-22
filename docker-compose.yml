@@ -15,7 +15,7 @@ services:
       - ./data:/data:ro
     environment:
       - RUST_LOG=info,geokode=debug
-      - GEOKODE_JWT_SECRET=change-me-in-production
+      - GEOKODE_JWT_SECRET=${GEOKODE_JWT_SECRET:-local-dev-secret-not-for-production}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/health"]

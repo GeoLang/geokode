@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- 2026-12-22: the server refuses to start when `GEOKODE_JWT_SECRET` is set but
+  blank or under 32 bytes. `docker-compose.yml` reads the variable and falls back
+  to a development secret of 35 bytes, its old one had 23.
+
 ### Added
 - 2026-09-24: named OSM objects from any PBF up to the planet. The build keeps
   nodes, ways and relations that have a `name` and a key from one classification

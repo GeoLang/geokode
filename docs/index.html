@@ -76,7 +76,7 @@
 </div>
 <div class="feature-card">
 <h3>Optional JWT Auth</h3>
-<p>Set <code>GEOKODE_JWT_SECRET</code> and the geocoding endpoints require an HS256 bearer JWT with <code>sub</code>, <code>exp</code> and <code>role</code> claims. Leave it unset and every request is allowed. Health, readiness and metrics stay public. The compose file sets the secret to <code>change-me-in-production</code>.</p>
+<p>Set <code>GEOKODE_JWT_SECRET</code> and the geocoding endpoints require an HS256 bearer JWT with <code>sub</code>, <code>exp</code> and <code>role</code> claims. Leave it unset and every request is allowed. The server refuses to start when it is blank or under 32 bytes. Health, readiness and metrics stay public. The compose file falls back to a published development secret, so set your own before exposing the service.</p>
 </div>
 <div class="feature-card">
 <h3>GeoLang</h3>

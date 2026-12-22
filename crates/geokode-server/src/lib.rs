@@ -29,11 +29,14 @@ const BATCH_MAX_LIMIT: usize = 5;
 const BATCH_MAX_QUERIES: usize = 100;
 const BATCH_MAX_BODY_BYTES: usize = 64 * 1024;
 
-fn utf8_jwt_secret(value: Option<OsString>) -> Option<String> {
+fn checked_jwt_secret(value: Option<OsString>) -> Option<String> {
     value.map(|secret| {
-        secret
+        let secret = secret
             .into_string()
-            .unwrap_or_else(|_| panic!("GEOKODE_JWT_SECRET is set but not UTF-8"))
+            .unwrap_or_else(|_| panic!("GEOKODE_JWT_SECRET is set but not UTF-8"));
+        platform_auth::check_signing_secret("GEOKODE_JWT_SECRET", &secret)
+            .unwrap_or_else(|error| panic!("{error}"));
+        secret
     })
 }
 
@@ -55,7 +58,9 @@ pub fn create_router(geocoder: Geocoder) -> Router {
         .route("/readyz", get(readiness_handler))
         .route("/metrics", get(metrics::metrics_handler))
         .layer(middleware::from_fn_with_state(
-            platform_auth::TokenGate::new(utf8_jwt_secret(std::env::var_os("GEOKODE_JWT_SECRET"))),
+            platform_auth::TokenGate::new(checked_jwt_secret(std::env::var_os(
+                "GEOKODE_JWT_SECRET",
+            ))),
             platform_auth::auth_middleware,
         ))
         .layer(TraceLayer::new_for_http())
@@ -558,6 +563,6 @@ mod tests {
     #[should_panic(expected = "GEOKODE_JWT_SECRET is set but not UTF-8")]
     fn a_non_utf8_secret_is_refused() {
         use std::os::unix::ffi::OsStrExt;
-        utf8_jwt_secret(Some(std::ffi::OsStr::from_bytes(&[0xff]).to_owned()));
+        checked_jwt_secret(Some(std::ffi::OsStr::from_bytes(&[0xff]).to_owned()));
     }
 }

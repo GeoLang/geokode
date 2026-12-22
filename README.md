@@ -117,7 +117,7 @@ Each result has every one of these fields, null where unknown: `name`, `display_
 
 ### Authentication
 
-Set `GEOKODE_JWT_SECRET` to require an `Authorization: Bearer <token>` JWT on the geocoding endpoints. The token is HS256 and must carry `sub`, `exp` and `role` claims. With the variable unset every request is allowed. `/health`, `/healthz`, `/readyz` and `/metrics` stay public either way. `docker-compose.yml` sets the secret to `change-me-in-production`, so change it before exposing the service.
+Set `GEOKODE_JWT_SECRET` to require an `Authorization: Bearer <token>` JWT on the geocoding endpoints. The token is HS256 and must carry `sub`, `exp` and `role` claims. With the variable unset every request is allowed. The server refuses to start when it is blank or under 32 bytes. `/health`, `/healthz`, `/readyz` and `/metrics` stay public either way. `docker-compose.yml` falls back to a published development secret, so set `GEOKODE_JWT_SECRET` before exposing the service.
 
 ## Address inputs
 
