@@ -15,13 +15,15 @@ Named objects only. The first matching key in this table classifies an object, a
 |-----|--------|---------|--------|
 | `boundary` | `administrative`, with an `admin_level` | relations | `boundary` |
 | `place` | any | all | `place` |
-| `amenity`, `tourism`, `historic`, `leisure`, `natural`, `waterway`, `shop`, `office`, `man_made` | any | all | `poi` |
+| `amenity` | any | all | `poi` |
+| `natural` | `peak`, `volcano` | all | `poi` |
+| `tourism`, `historic`, `leisure`, `natural`, `waterway`, `shop`, `office`, `man_made` | any | all | `poi` |
 | `aeroway` | any except runway, taxiway, taxilane, apron, stopway, holding and parking positions | all | `poi` |
 | `railway` | `station`, `halt`, `tram_stop` | all | `poi` |
 | `public_transport` | `station` | all | `poi` |
 | `highway` | street values from `motorway` to `steps` | ways | `street` |
 
-Relations count when their `type` is `multipolygon`, `boundary` or `waterway`. The search keys are `name`, `name:en`, `int_name`, `alt_name` (split on `;`), `official_name` and `short_name`. `display_name` leads with the object's `name:en` when tagged, else `name`. The `name` field is always the tagged `name`, so Tokyo has `name` 東京都 and a `display_name` starting with Tokyo.
+Relations count when their `type` is `multipolygon`, `boundary` or `waterway`. The search keys are `name`, `name:en`, `int_name`, `alt_name`, `official_name`, `short_name` and every `name:xx` with a two or three letter language code, each split on `;`. `Mont Blanc` finds the peak tagged `name=Mont Blanc / Monte Bianco` through its `name:fr`. An area after a comma is matched against the same names without the `name:xx` ones, `name:en` aside. `display_name` leads with the object's `name:en` when tagged, else `name`. The `name` field is always the tagged `name`, so Tokyo has `name` 東京都 and a `display_name` starting with Tokyo.
 
 The ways of one street merge into one record per name and most local containing boundary. The record takes the id, point and `highway` value of the longest way and the bbox of all of them.
 
@@ -55,7 +57,7 @@ One scoring function in `crates/geokode-core/src/rank.rs` adds these terms:
 - A query led by `mount`, `mt`, `mountain`, `lake` or `river` with no exact hit is also searched without that word, keeping only peaks, volcanoes, massifs, ranges and hills, water, or rivers, and those rank first. `Mount Kilimanjaro` finds the massif tagged `name=Kilimanjaro`.
 - Parts after a comma filter by containing area, matched against any of the area's names, English or local. `Springfield, Illinois` keeps records inside an area named Illinois, preferring more local areas, so `Bahnhofstrasse 1, Zürich` puts the city before the canton. A record that knows its state or country and is not inside the named area is dropped. A record that knows neither is kept at confidence 0.6 or less. Words with digits that name no area are compared with the record's postcode (`Springfield, IL 62701`, `8001 Zürich`, `1012 AB Amsterdam`). A record with another postcode is dropped, and one without a postcode is kept at confidence 0.6 or less. Without a comma, when the whole text matches nothing, up to three trailing words are tried as the area.
 
-Names fold accents (`Zurich` finds `Zürich`), hyphens and apostrophes, and abbreviate street suffixes (`Main Street` and `Main St` match). Street names and house number keys drop directionals. All other names and areas keep them, so `North Korea` and `South Korea` are different names, and a leading one matches in both spellings (`W Virginia`, `West Virginia`). Unit designators such as `Apt 4` are dropped after a house number. A half-typed suffix (`Avenu`) also searches its abbreviation. With no exact hit, `/forward` also runs a typo search over the name index, one edit up to 5 characters and two above.
+Names fold accents (`Zurich` finds `Zürich`), hyphens and apostrophes, and abbreviate street suffixes (`Main Street` and `Main St` match). Street names and house number keys drop directionals. All other names and areas keep them, so `North Korea` and `South Korea` are different names, and a leading one matches in both spellings (`W Virginia`, `West Virginia`). Unit designators such as `Apt 4` are dropped after a house number. A half-typed suffix (`Avenu`) also searches its abbreviation. With no exact hit, `/forward` also runs a typo search over the name index, one edit up to 5 characters and two above. When that and the trailing area find nothing, `/forward` looks for names with extra words at one place inside the query, so `Toronto Pearson Airport` finds `Toronto Pearson International Airport`. The query must have at least 60% of the name's words, in order, with the same first and last word. That share is the confidence, and `match_type` is `fuzzy`. Queries that start with a digit skip this step.
 
 ## Quick Start
 
@@ -106,7 +108,7 @@ curl -X POST http://localhost:3000/batch \
 curl http://localhost:3000/health
 ```
 
-- `/forward` and `/autocomplete`: `q` of 1 to 256 characters after trimming, `limit` 1 to 50 (default 5), and optionally both `lat` and `lon` as a bias. `/autocomplete` skips the typo search.
+- `/forward` and `/autocomplete`: `q` of 1 to 256 characters after trimming, `limit` 1 to 50 (default 5), and optionally both `lat` and `lon` as a bias. `/autocomplete` skips the typo and missing word searches.
 - `/reverse`: `lat` and `lon` required, `limit` 1 to 50 (default 5). Inside the coverage of an address input (its PBF header bbox, or its extent padded by the widest gap between neighbouring addresses) it answers with the nearest addresses within 1 km. Elsewhere, or with no address that close, it answers with the nearest settlements within 25 km, or nothing.
 - `/batch`: 1 to 100 queries of 1 to 256 characters, `limit` 1 to 5 (default 1), body at most 64 KiB. Results come back in query order.
 - Any broken cap answers 400 with `{"error": "<sentence>"}`.

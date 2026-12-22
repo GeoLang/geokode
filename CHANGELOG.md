@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- 2026-12-22: "Mont Blanc" answered with a village in Quebec. The peak is tagged
+  `name=Mont Blanc / Monte Bianco`, and its `name:fr` was not a search key. Every
+  `name:xx` tag now is. Rebuild an existing index to get this, the format version
+  is still 3.
+- 2026-12-22: a peak or volcano also tagged `tourism`, `historic` or `leisure` took
+  its class from that tag, so Mont Blanc with
+  `tourism=viewpoint` came back as a viewpoint. It is now `natural=peak`. Rebuild
+  an existing index to get this.
+- 2026-12-22: "Toronto Pearson Airport" found nothing, because the name has
+  "International" in the middle. When nothing else matches, `/forward` now finds
+  names with words missing from one place in the query. No index rebuild needed.
+
 ## [0.5.0] - 2026-12-22
 
 ### Security

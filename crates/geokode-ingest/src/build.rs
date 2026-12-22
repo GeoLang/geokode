@@ -231,7 +231,7 @@ fn named_record(
     let kind = tagged.kind();
     let mut record = Record::new(kind, point[0], point[1]);
     record.name = tagged.name.clone();
-    record.name_variants = tagged.variants.clone();
+    record.name_variants = tagged.search_variants();
     record.name_en = tagged.name_en.clone();
     record.languages = tagged.languages;
     record.osm = Some(osm);
@@ -721,7 +721,7 @@ fn way_outcome(
         key,
         StreetGroup {
             name,
-            variants: way.tagged.variants,
+            variants: way.tagged.search_variants(),
             way_id: way.id,
             value: way.tagged.value,
             point: shape.point,

@@ -26,7 +26,7 @@ paths:
       description: >
         Text to places, streets, POIs, boundaries and addresses, best first. Parts after a comma
         filter by containing area ("Paris, France"). With no exact hit, typo matches join the
-        prefix matches.
+        prefix matches. When nothing matches, names with extra words inside the query are tried.
       parameters:
         - $ref: '#/components/parameters/Query'
         - $ref: '#/components/parameters/Limit'
@@ -41,7 +41,7 @@ paths:
   /autocomplete:
     get:
       summary: Autocomplete
-      description: The same search as /forward without the typo fallback, for type-ahead.
+      description: The same search as /forward without the typo and missing word fallbacks, for type-ahead.
       parameters:
         - $ref: '#/components/parameters/Query'
         - $ref: '#/components/parameters/Limit'
@@ -317,7 +317,7 @@ components:
           type: number
           minimum: 0
           maximum: 1
-          description: 1 for exact and prefix hits, the edit similarity for typos, at most 0.6 when a comma part could not be checked
+          description: 1 for exact and prefix hits, the edit similarity for typos, the share of the name's words in the query when words are missing, at most 0.6 when a comma part could not be checked
         match_type:
           type: string
           enum: [exact, prefix, fuzzy]

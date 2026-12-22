@@ -580,6 +580,64 @@ fn a_typo_falls_back_to_fuzzy() {
 }
 
 #[test]
+fn words_missing_from_the_middle_of_a_name_still_find_it() {
+    let index = build(
+        vec![
+            poi("Toronto Pearson International Airport", 43.68, -79.63),
+            poi("Toronto Pearson International Airport Hotel", 43.69, -79.61),
+            street("Old Mill Road", "Toronto", 43.65, -79.49),
+            address("100 Old Mill Road, Toronto, ON", 43.65, -79.49),
+        ],
+        None,
+    );
+    let names = |query: &str| -> Vec<Option<String>> {
+        index
+            .forward(query, 5, None)
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+    };
+    let airport = [Some("Toronto Pearson International Airport".to_string())];
+    assert_eq!(names("Toronto Pearson Airport"), airport);
+    assert_eq!(names("Toronto International Airport"), airport);
+    assert_eq!(
+        index.forward("Toronto Pearson Airport", 1, None)[0].confidence,
+        0.75
+    );
+    assert!(names("Toronto Airport").is_empty(), "half the words");
+    assert!(names("Airport Pearson Toronto").is_empty(), "another order");
+    assert!(
+        names("100 Old Road").is_empty(),
+        "a house number on another street"
+    );
+    assert!(
+        index
+            .autocomplete("Toronto Pearson Airport", 5, None)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_trailing_area_wins_over_a_name_with_a_missing_word() {
+    let index = build(
+        vec![
+            Record {
+                address: Address {
+                    state: Some("Texas".to_string()),
+                    ..Address::default()
+                },
+                ..place("Paris", PlaceClass::Town, None, 33.66, -95.55)
+            },
+            poi("Paris Steakhouse Texas", 48.85, 2.35),
+        ],
+        None,
+    );
+    let results = index.forward("Paris Texas", 5, None);
+    assert_eq!(results[0].name.as_deref(), Some("Paris"));
+    assert_eq!(results[0].address.state.as_deref(), Some("Texas"));
+}
+
+#[test]
 fn an_exact_hit_is_not_flagged_fuzzy() {
     let results = monaco().forward("Avenue Grimaldi", 10, None);
     assert!(!results.is_empty());

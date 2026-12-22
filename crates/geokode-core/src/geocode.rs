@@ -288,7 +288,12 @@ impl Geocoder {
         {
             return results;
         }
-        results
+        // a house number on another street is a wrong address
+        if query.numbered {
+            return results;
+        }
+        let candidates = self.missing_word_candidates(&query.key, &query.qualifiers);
+        self.rank(&query, candidates, limit)
     }
 
     fn qualifier(&self, text: &str) -> Qualifier {
@@ -507,6 +512,47 @@ impl Geocoder {
                 matches.push((similarity, value));
             }
         }
+        self.similar_key_candidates(matches, directionals_in_key, qualifiers)
+    }
+
+    // "toronto pearson airport" finds "toronto pearson international airport"
+    fn missing_word_candidates(&self, key: &str, qualifiers: &[Qualifier]) -> Vec<Candidate> {
+        let words: Vec<&str> = key.split(' ').collect();
+        let mut matches = Vec::new();
+        for words_before_gap in 1..words.len() {
+            let (before, after) = words.split_at(words_before_gap);
+            let before = format!("{} ", before.join(" "));
+            let after = format!(" {}", after.join(" "));
+            let mut stream = self
+                .names
+                .search(fst::automaton::Str::new(&before).starts_with())
+                .into_stream();
+            let mut scanned = 0;
+            while let Some((found, value)) = stream.next() {
+                scanned += 1;
+                if scanned > PREFIX_KEYS_SCANNED {
+                    break;
+                }
+                let Some(missing) = found[before.len()..].strip_suffix(after.as_bytes()) else {
+                    continue;
+                };
+                let missing_words = missing.split(|byte| *byte == b' ').count();
+                let similarity = words.len() as f64 / (words.len() + missing_words) as f64;
+                if similarity >= FUZZY_MIN_SCORE {
+                    matches.push((similarity, value));
+                }
+            }
+        }
+        matches.sort_by_key(|(_, value)| Reverse(key_importance(*value)));
+        self.similar_key_candidates(matches, true, qualifiers)
+    }
+
+    fn similar_key_candidates(
+        &self,
+        mut matches: Vec<(f64, u64)>,
+        directionals_in_key: bool,
+        qualifiers: &[Qualifier],
+    ) -> Vec<Candidate> {
         matches.sort_by(|a, b| b.0.total_cmp(&a.0));
         matches.truncate(FUZZY_KEYS);
         matches

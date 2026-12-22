@@ -88,6 +88,12 @@ const CLASSIFICATION: &[KeyRule] = &[
         objects: ANY_OBJECT,
     },
     poi("amenity"),
+    KeyRule {
+        key: "natural",
+        kind: FeatureKind::Poi,
+        values: Values::Only(&["peak", "volcano"]),
+        objects: ANY_OBJECT,
+    },
     poi("tourism"),
     poi("historic"),
     poi("leisure"),
@@ -151,17 +157,20 @@ impl<'a> Tags<'a> {
     }
 
     // name:de, name:zh and the like, not name:zh-Hans or name:etymology
-    pub fn name_languages(&self) -> u16 {
-        let languages = self
-            .0
+    fn translated_names(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.0
             .iter()
-            .filter_map(|(key, _)| key.strip_prefix("name:"))
-            .filter(|code| {
-                (MIN_LANGUAGE_CODE..=MAX_LANGUAGE_CODE).contains(&code.len())
-                    && code.bytes().all(|b| b.is_ascii_lowercase())
+            .filter(|(key, _)| {
+                key.strip_prefix("name:").is_some_and(|code| {
+                    (MIN_LANGUAGE_CODE..=MAX_LANGUAGE_CODE).contains(&code.len())
+                        && code.bytes().all(|b| b.is_ascii_lowercase())
+                })
             })
-            .count();
-        u16::try_from(languages).unwrap_or(u16::MAX)
+            .map(|(_, name)| *name)
+    }
+
+    pub fn name_languages(&self) -> u16 {
+        u16::try_from(self.translated_names().count()).unwrap_or(u16::MAX)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -179,6 +188,8 @@ pub struct Tagged {
     pub name: Option<String>,
     pub name_en: Option<String>,
     pub variants: Vec<String>,
+    // name:xx values, searched for the object itself and never as the name of an area
+    pub translations: Vec<String>,
     pub key: Option<String>,
     pub value: Option<String>,
     pub place: Option<String>,
@@ -220,6 +231,14 @@ impl Tagged {
         self.name.iter().chain(&self.variants).cloned().collect()
     }
 
+    pub fn search_variants(&self) -> Vec<String> {
+        self.variants
+            .iter()
+            .chain(&self.translations)
+            .cloned()
+            .collect()
+    }
+
     fn common(tags: &Tags) -> Tagged {
         Tagged {
             name: tags.get("name").map(str::to_string),
@@ -240,6 +259,7 @@ impl Tagged {
         out.optional_text(self.name.as_deref())?;
         out.optional_text(self.name_en.as_deref())?;
         out.texts(&self.variants)?;
+        out.texts(&self.translations)?;
         out.optional_text(self.key.as_deref())?;
         out.optional_text(self.value.as_deref())?;
         out.optional_text(self.place.as_deref())?;
@@ -261,6 +281,7 @@ impl Tagged {
             name: input.optional_text()?,
             name_en: input.optional_text()?,
             variants: input.texts()?,
+            translations: input.texts()?,
             key: input.optional_text()?,
             value: input.optional_text()?,
             place: input.optional_text()?,
@@ -288,18 +309,16 @@ fn parse_population(raw: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-fn name_variants(tags: &Tags, name: &str) -> Vec<String> {
-    let mut variants: Vec<String> = NAME_VARIANT_KEYS
-        .iter()
-        .filter_map(|key| tags.get(key))
+fn distinct_names<'a>(values: impl Iterator<Item = &'a str>, name: &str) -> Vec<String> {
+    let mut names: Vec<String> = values
         .flat_map(|value| value.split(';'))
         .map(str::trim)
         .filter(|value| !value.is_empty() && *value != name)
         .map(str::to_string)
         .collect();
-    variants.sort_unstable();
-    variants.dedup();
-    variants
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 pub fn classify_named(tags: &Tags, object: ObjectType) -> Option<Tagged> {
@@ -318,7 +337,14 @@ pub fn classify_named(tags: &Tags, object: ObjectType) -> Option<Tagged> {
         Some((rule, value))
     })?;
     let mut tagged = Tagged::common(tags);
-    tagged.variants = name_variants(tags, name);
+    tagged.variants = distinct_names(
+        NAME_VARIANT_KEYS.iter().filter_map(|key| tags.get(key)),
+        name,
+    );
+    tagged.translations = distinct_names(tags.translated_names(), name);
+    tagged
+        .translations
+        .retain(|translation| !tagged.variants.contains(translation));
     tagged.key = Some(rule.key.to_string());
     tagged.value = Some(value.to_string());
     if rule.kind == FeatureKind::Boundary {
@@ -387,6 +413,23 @@ mod tests {
         .unwrap();
         assert_eq!(found.kind(), FeatureKind::Street);
         assert_eq!(found.value.as_deref(), Some("primary"));
+    }
+
+    #[test]
+    fn a_summit_is_not_a_viewpoint_and_a_wooded_zoo_is_not_a_wood() {
+        for (natural, tourism, key) in [
+            ("peak", "viewpoint", "natural"),
+            ("volcano", "attraction", "natural"),
+            ("wood", "zoo", "tourism"),
+            ("cave_entrance", "attraction", "tourism"),
+        ] {
+            let found = classify_named(
+                &tags(&[("name", "x"), ("tourism", tourism), ("natural", natural)]),
+                ObjectType::Node,
+            )
+            .unwrap();
+            assert_eq!(found.key.as_deref(), Some(key), "{natural} {tourism}");
+        }
     }
 
     #[test]
@@ -461,5 +504,7 @@ mod tests {
         assert_eq!(back.context_name().as_deref(), Some("Oceanographic Museum"));
         assert!(back.notable);
         assert_eq!(back.languages, 2, "name:en and name:de only");
+        assert_eq!(back.variants, ["Oceanographic Museum"]);
+        assert_eq!(back.translations, ["Ozeanographisches Museum"]);
     }
 }
