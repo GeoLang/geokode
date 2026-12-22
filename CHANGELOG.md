@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Security
 - 2026-12-22: the server refuses to start when `GEOKODE_JWT_SECRET` is set but
   blank or under 32 bytes. `docker-compose.yml` reads the variable and falls back
