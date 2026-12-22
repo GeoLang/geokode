@@ -521,6 +521,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_endpoint() {
+        get_json("/forward?q=main").await;
         let response = create_router(test_geocoder())
             .oneshot(
                 Request::builder()
@@ -531,6 +532,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let metrics = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(metrics.contains("geokode_forward_requests"), "{metrics}");
     }
 
     #[tokio::test]
