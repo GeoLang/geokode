@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
 ### Fixed
 - 2026-12-22: "Mont Blanc" answered with a village in Quebec. The peak is tagged
   `name=Mont Blanc / Monte Bianco`, and its `name:fr` was not a search key. Every
