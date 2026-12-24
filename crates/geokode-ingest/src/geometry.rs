@@ -142,7 +142,7 @@ impl Area {
     fn crossing(&self, edge: usize, y: f64) -> Option<f64> {
         let [ax, ay] = self.vertices[edge];
         let [bx, by] = self.vertices[edge + 1];
-        ((ay > y) != (by > y)).then(|| ax + (y - ay) * (bx - ax) / (by - ay))
+        ((ay > y) != (by > y)).then_some(ax + (y - ay) * (bx - ax) / (by - ay))
     }
 
     pub fn contains(&self, [x, y]: Coord) -> bool {
